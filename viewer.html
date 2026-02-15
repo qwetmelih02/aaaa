@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+  <title>StreamCast — Canlı İzle</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.2/peerjs.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;600;700&family=Roboto:wght@300;400;500;700&display=swap" rel="stylesheet"/>
+  <style>
+    *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+    :root{
+      --bg:#0d0d0d; --panel:#141414; --border:#2a2a2a;
+      --red:#e00; --red2:#ff3333; --white:#fff; --muted:#888;
+      --green:#00c853; --yellow:#ffd600;
+    }
+    html,body{height:100%;width:100%;background:var(--bg);color:var(--white);font-family:'Roboto',sans-serif;overflow:hidden;touch-action:manipulation}
+
+    /* ═══════════════════ HEADER ═══════════════════ */
+    #topBar{
+      position:absolute;top:0;left:0;right:0;z-index:100;
+      display:flex;align-items:center;justify-content:space-between;
+      padding:0 20px;height:56px;
+      background:linear-gradient(to bottom,rgba(0,0,0,.9) 0%,transparent 100%);
+      transition:opacity .3s,transform .3s;
+    }
+    #topBar.hide{opacity:0;pointer-events:none;transform:translateY(-10px)}
+    .brand{display:flex;align-items:center;gap:10px}
+    .brand-name{font-family:'Oswald',sans-serif;font-size:1.4rem;font-weight:700;letter-spacing:.08em;color:var(--red2)}
+    .brand-name span{color:var(--white)}
+    .brand-tag{font-size:.65rem;font-weight:500;letter-spacing:.12em;color:var(--muted);text-transform:uppercase;background:#1a1a1a;border:1px solid #333;padding:2px 8px;border-radius:3px}
+    .status-badge{
+      display:flex;align-items:center;gap:8px;
+      padding:7px 16px;border-radius:4px;
+      font-family:'Oswald',sans-serif;font-size:.82rem;font-weight:600;letter-spacing:.08em;
+      border:2px solid #333;color:var(--muted);background:rgba(0,0,0,.5);
+      transition:all .3s;
+    }
+    .status-badge.live{border-color:var(--red);color:var(--red);background:rgba(220,0,0,.12)}
+    .status-badge.connecting{border-color:var(--yellow);color:var(--yellow);background:rgba(255,214,0,.08)}
+    .sdot{width:9px;height:9px;border-radius:50%;background:currentColor;flex-shrink:0}
+    .status-badge.live .sdot{animation:blink .9s infinite}
+    .status-badge.connecting .sdot{animation:blink .4s infinite}
+    @keyframes blink{0%,100%{opacity:1}50%{opacity:.15}}
+
+    /* ═══════════════════ VIDEO ═══════════════════ */
+    #videoWrap{
+      position:fixed;inset:0;z-index:1;
+      background:#000;overflow:hidden;
+    }
+    #vid{
+      position:absolute;inset:0;width:100%;height:100%;
+      object-fit:contain;display:none;
+    }
+    #vid.show{display:block}
+
+    /* ═══════════════════ LIVE BADGE ═══════════════════ */
+    .live-chip{
+      position:absolute;top:16px;left:16px;z-index:50;
+      display:flex;align-items:center;gap:7px;
+      background:var(--red);color:#fff;
+      padding:5px 14px;border-radius:3px;
+      font-family:'Oswald',sans-serif;font-size:.82rem;font-weight:600;
+      letter-spacing:.12em;
+      box-shadow:0 2px 12px rgba(220,0,0,.5);
+      opacity:0;transition:opacity .4s;pointer-events:none;
+    }
+    .live-chip.show{opacity:1}
+    .live-chip .ldot{width:7px;height:7px;border-radius:50%;background:#fff;animation:blink .9s infinite}
+
+    /* ═══════════════════ FULLSCREEN BTN — TOP RIGHT, ALWAYS VISIBLE ═══════════════════ */
+    #fsBtnFixed{
+      position:absolute;top:14px;right:14px;z-index:200;
+      width:44px;height:44px;border-radius:8px;
+      background:rgba(0,0,0,.7);border:2px solid rgba(255,255,255,.35);
+      display:flex;align-items:center;justify-content:center;
+      cursor:pointer;color:#fff;
+      transition:background .2s,border-color .2s,transform .1s;
+      -webkit-tap-highlight-color:transparent;
+    }
+    #fsBtnFixed:hover{background:rgba(220,0,0,.7);border-color:var(--red2)}
+    #fsBtnFixed:active{transform:scale(.9)}
+    /* Mobile: bigger touch target */
+    @media(pointer:coarse){
+      #fsBtnFixed{width:50px;height:50px;background:rgba(0,0,0,.8);border-color:rgba(255,255,255,.5)}
+    }
+
+    /* ═══════════════════ BOTTOM CONTROLS ═══════════════════ */
+    #ctrlBar{
+      position:absolute;bottom:0;left:0;right:0;z-index:50;
+      background:linear-gradient(to top,rgba(0,0,0,.95) 0%,rgba(0,0,0,.6) 60%,transparent 100%);
+      padding:50px 16px 18px;
+      transition:opacity .25s,transform .25s;
+      opacity:0;transform:translateY(4px);pointer-events:none;
+    }
+    #videoWrap.show-ctrl #ctrlBar{opacity:1;transform:none;pointer-events:all}
+    /* mobile: always show when streaming */
+    @media(pointer:coarse){
+      #videoWrap.streaming #ctrlBar{opacity:1;transform:none;pointer-events:all}
+    }
+
+    /* Progress */
+    .prog-wrap{padding:0 4px 10px}
+    .prog-bar{height:5px;background:rgba(255,255,255,.2);border-radius:3px;position:relative}
+    .prog-fill{height:100%;width:100%;background:var(--red);border-radius:3px;position:relative}
+    .prog-fill::after{
+      content:'';position:absolute;right:-7px;top:50%;transform:translateY(-50%);
+      width:14px;height:14px;border-radius:50%;
+      background:var(--red);box-shadow:0 0 0 3px rgba(220,0,0,.35);
+    }
+
+    /* Controls row */
+    .ctrl-row{display:flex;align-items:center;gap:6px}
+    .cbtn{
+      display:flex;align-items:center;justify-content:center;
+      width:46px;height:46px;border-radius:8px;
+      border:none;background:none;cursor:pointer;color:var(--white);
+      transition:background .15s,transform .1s;flex-shrink:0;
+      -webkit-tap-highlight-color:transparent;
+    }
+    .cbtn:hover{background:rgba(255,255,255,.15)}
+    .cbtn:active{transform:scale(.88)}
+    .vol-grp{display:flex;align-items:center;gap:8px}
+    .vol-slider{
+      -webkit-appearance:none;appearance:none;
+      width:85px;height:5px;border-radius:3px;outline:none;cursor:pointer;
+      background:linear-gradient(to right,#fff var(--p,100%),rgba(255,255,255,.25) var(--p,100%));
+    }
+    .vol-slider::-webkit-slider-thumb{
+      -webkit-appearance:none;width:16px;height:16px;border-radius:50%;
+      background:#fff;cursor:pointer;box-shadow:0 1px 5px rgba(0,0,0,.7);
+    }
+    .flex1{flex:1}
+    .live-tag-bar{
+      font-family:'Oswald',sans-serif;font-size:.8rem;font-weight:600;letter-spacing:.1em;
+      background:var(--red);color:#fff;padding:5px 12px;border-radius:3px;
+      box-shadow:0 0 8px rgba(220,0,0,.4);white-space:nowrap;
+    }
+
+    /* ═══════════════════ STATE SCREENS ═══════════════════ */
+    .sscreen{
+      position:absolute;inset:0;z-index:80;
+      display:flex;flex-direction:column;align-items:center;justify-content:center;
+      gap:20px;text-align:center;padding:28px;
+      background:linear-gradient(135deg,#0d0d0d 0%,#1a0000 100%);
+      transition:opacity .4s;
+    }
+    .sscreen.hidden{opacity:0;pointer-events:none}
+
+    /* Spinner */
+    .spinner{
+      width:64px;height:64px;border-radius:50%;
+      border:3px solid rgba(255,255,255,.08);border-top-color:var(--red);
+      animation:spin 1s linear infinite;
+    }
+    @keyframes spin{to{transform:rotate(360deg)}}
+
+    .sscreen h2{font-family:'Oswald',sans-serif;font-size:2rem;font-weight:700;letter-spacing:.05em;color:rgba(255,255,255,.75)}
+    .sscreen p{font-size:.88rem;color:var(--muted);max-width:300px;line-height:1.75}
+
+    /* ID entry */
+    .id-panel{
+      background:#1a1a1a;border:1px solid #333;border-radius:12px;
+      padding:28px 24px;max-width:380px;width:100%;
+    }
+    .id-panel h3{font-family:'Oswald',sans-serif;font-size:1.4rem;font-weight:600;letter-spacing:.04em;margin-bottom:6px}
+    .id-panel p{font-size:.84rem;color:var(--muted);line-height:1.6;margin-bottom:20px}
+    .id-row{display:flex;gap:10px}
+    .id-inp{
+      flex:1;background:#0d0d0d;border:2px solid #333;border-radius:7px;
+      padding:13px 16px;color:#fff;
+      font-family:'Oswald',sans-serif;font-size:1.4rem;font-weight:600;
+      letter-spacing:.25em;outline:none;transition:border-color .2s;text-align:center;
+    }
+    .id-inp:focus{border-color:var(--red)}
+    .id-inp::placeholder{color:#444;font-size:.9rem;letter-spacing:normal;font-weight:400}
+    .join-btn{
+      padding:13px 22px;background:var(--red);border:none;border-radius:7px;
+      color:#fff;font-family:'Oswald',sans-serif;font-size:1rem;font-weight:600;
+      letter-spacing:.06em;cursor:pointer;transition:background .2s;white-space:nowrap;
+    }
+    .join-btn:hover{background:var(--red2)}
+    .join-btn:active{transform:scale(.96)}
+
+    /* Error */
+    .err-panel{
+      background:#1a0a0a;border:2px solid rgba(220,0,0,.4);border-radius:12px;
+      padding:22px 26px;max-width:360px;width:100%;text-align:left;
+    }
+    .err-title{font-family:'Oswald',sans-serif;font-size:.85rem;font-weight:600;color:var(--red2);letter-spacing:.08em;margin-bottom:10px}
+    .err-panel p{font-size:.84rem;color:var(--muted);line-height:1.6}
+    .retry-btn{
+      margin-top:6px;padding:11px 26px;
+      background:#1a1a1a;border:2px solid #444;border-radius:7px;
+      color:#fff;font-family:'Roboto',sans-serif;font-size:.88rem;font-weight:500;
+      cursor:pointer;transition:border-color .2s;
+    }
+    .retry-btn:hover{border-color:#fff}
+
+    /* Ended */
+    .ended-ring{
+      width:68px;height:68px;border-radius:50%;
+      border:3px solid rgba(255,255,255,.1);
+      display:flex;align-items:center;justify-content:center;
+    }
+
+    ::-webkit-scrollbar{width:3px}
+    ::-webkit-scrollbar-thumb{background:#333;border-radius:3px}
+  </style>
+</head>
+<body>
+
+<!-- TOP BAR -->
+<div id="topBar">
+  <div class="brand">
+    <span class="brand-name">Stream<span>Cast</span></span>
+    <span class="brand-tag">İzleyici</span>
+  </div>
+  <div class="status-badge" id="sBadge">
+    <div class="sdot"></div><span id="sTxt">BAĞLANIYOR</span>
+  </div>
+</div>
+
+<!-- VIDEO WRAP -->
+<div id="videoWrap" onmousemove="act()" onmouseenter="act()" ontouchstart="touch(event)">
+
+  <video id="vid" autoplay playsinline></video>
+
+  <!-- LIVE chip top-left -->
+  <div class="live-chip" id="liveChip">
+    <div class="ldot"></div> CANLI
+  </div>
+
+  <!-- FULLSCREEN — always top-right, never hidden -->
+  <button id="fsBtnFixed" onclick="toggleFs()" title="Tam Ekran">
+    <svg id="icExpand" width="22" height="22" viewBox="0 0 24 24" fill="none"
+         stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/>
+      <line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>
+    </svg>
+    <svg id="icCompress" width="22" height="22" viewBox="0 0 24 24" fill="none"
+         stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:none">
+      <polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/>
+      <line x1="10" y1="14" x2="3" y2="21"/><line x1="21" y1="3" x2="14" y2="10"/>
+    </svg>
+  </button>
+
+  <!-- BOTTOM CONTROL BAR -->
+  <div id="ctrlBar">
+    <div class="prog-wrap">
+      <div class="prog-bar"><div class="prog-fill"></div></div>
+    </div>
+    <div class="ctrl-row">
+
+      <!-- Mute -->
+      <button class="cbtn" onclick="toggleMute()" title="Sessiz (M)">
+        <svg id="icSound" width="26" height="26" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M11 5L6 9H2v6h4l5 4V5z"/>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>
+        </svg>
+        <svg id="icMute" width="26" height="26" viewBox="0 0 24 24" fill="currentColor" style="display:none">
+          <path d="M11 5L6 9H2v6h4l5 4V5z"/>
+          <line x1="23" y1="9" x2="17" y2="15" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+          <line x1="17" y1="9" x2="23" y2="15" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+        </svg>
+      </button>
+
+      <div class="vol-grp">
+        <input class="vol-slider" id="volSlider" type="range" min="0" max="1" step="0.02" value="1"
+               oninput="setVol(this.value)"/>
+      </div>
+
+      <div class="flex1"></div>
+      <div class="live-tag-bar">● CANLI</div>
+      <div class="flex1"></div>
+
+    </div>
+  </div>
+
+  <!-- STATE: CONNECTING -->
+  <div class="sscreen" id="scConnect">
+    <div class="spinner"></div>
+    <h2>Bağlanıyor…</h2>
+    <p>Yayıncıya bağlantı kuruluyor, lütfen bekle.</p>
+  </div>
+
+  <!-- STATE: NO ID -->
+  <div class="sscreen hidden" id="scNoId">
+    <svg width="52" height="52" fill="none" stroke="rgba(255,255,255,.15)" stroke-width="1.5" viewBox="0 0 24 24">
+      <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>
+    </svg>
+    <h2>Yayın Kodu Gerekli</h2>
+    <div class="id-panel">
+      <h3>Kodu Gir</h3>
+      <p>Yayıncının sana verdiği 6 haneli kodu yaz.</p>
+      <div class="id-row">
+        <input class="id-inp" id="manualId" placeholder="000000" maxlength="6"
+               inputmode="numeric" pattern="[0-9]*"
+               oninput="this.value=this.value.replace(/\D/g,'')"
+               onkeydown="if(event.key==='Enter')joinManual()"/>
+        <button class="join-btn" onclick="joinManual()">İzle</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- STATE: ERROR -->
+  <div class="sscreen hidden" id="scError">
+    <svg width="52" height="52" fill="none" stroke="rgba(220,0,0,.5)" stroke-width="1.5" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+    </svg>
+    <div class="err-panel">
+      <div class="err-title">⚠ BAĞLANTI HATASI</div>
+      <p id="errMsg">Yayına bağlanılamadı.</p>
+    </div>
+    <button class="retry-btn" onclick="location.reload()">Yeniden Dene</button>
+  </div>
+
+  <!-- STATE: ENDED -->
+  <div class="sscreen hidden" id="scEnded">
+    <div class="ended-ring">
+      <svg width="30" height="30" fill="rgba(255,255,255,.2)" viewBox="0 0 24 24">
+        <rect x="4" y="4" width="16" height="16" rx="2"/>
+      </svg>
+    </div>
+    <h2>Yayın Sona Erdi</h2>
+    <p>Yayıncı yayını kapattı.</p>
+  </div>
+
+</div>
+
+<script>
+let peer=null, hideTimer=null, isStreaming=false;
+const params=new URLSearchParams(window.location.search);
+const hostId=params.get('host');
+
+/* Activity */
+function act(){
+  if(!isStreaming)return;
+  const w=document.getElementById('videoWrap');
+  const h=document.getElementById('topBar');
+  w.classList.add('show-ctrl');
+  h.classList.remove('hide');
+  clearTimeout(hideTimer);
+  hideTimer=setTimeout(()=>{
+    w.classList.remove('show-ctrl');
+    h.classList.add('hide');
+  },3500);
+}
+
+/* Touch: tap = toggle controls */
+function touch(e){
+  if(!isStreaming)return;
+  const w=document.getElementById('videoWrap');
+  if(w.classList.contains('show-ctrl')){
+    clearTimeout(hideTimer);
+    w.classList.remove('show-ctrl');
+    document.getElementById('topBar').classList.add('hide');
+  } else { act(); }
+}
+
+document.addEventListener('keydown',e=>{
+  if(['f','F'].includes(e.key)) toggleFs();
+  if(['m','M'].includes(e.key)) toggleMute();
+  act();
+});
+
+/* Volume */
+function setVol(v){
+  const vid=document.getElementById('vid');
+  vid.volume=parseFloat(v); vid.muted=parseFloat(v)===0;
+  updVol(parseFloat(v),vid.muted);
+}
+function toggleMute(){
+  const vid=document.getElementById('vid');
+  vid.muted=!vid.muted;
+  updVol(vid.muted?0:parseFloat(document.getElementById('volSlider').value),vid.muted);
+}
+function updVol(v,m){
+  const off=m||v===0;
+  document.getElementById('icSound').style.display=off?'none':'block';
+  document.getElementById('icMute').style.display=off?'block':'none';
+  document.getElementById('volSlider').style.setProperty('--p',(m?0:v*100)+'%');
+}
+
+/* Fullscreen — separate button, always on screen */
+function toggleFs(){
+  const vid=document.getElementById('vid');
+  const wrap=document.getElementById('videoWrap');
+  const isFs=!!(document.fullscreenElement||document.webkitFullscreenElement);
+  if(!isFs){
+    /* Desktop + Android */
+    if(wrap.requestFullscreen)            wrap.requestFullscreen().catch(()=>{});
+    else if(wrap.webkitRequestFullscreen) wrap.webkitRequestFullscreen();
+    /* iOS Safari — only video element works */
+    else if(vid.webkitEnterFullscreen)    vid.webkitEnterFullscreen();
+    else if(vid.requestFullscreen)        vid.requestFullscreen();
+  } else {
+    if(document.exitFullscreen)           document.exitFullscreen();
+    else if(document.webkitExitFullscreen)document.webkitExitFullscreen();
+  }
+}
+document.addEventListener('fullscreenchange',updFsIcon);
+document.addEventListener('webkitfullscreenchange',updFsIcon);
+function updFsIcon(){
+  const fs=!!(document.fullscreenElement||document.webkitFullscreenElement);
+  document.getElementById('icExpand'  ).style.display=fs?'none':'block';
+  document.getElementById('icCompress').style.display=fs?'block':'none';
+}
+
+/* Status */
+function showSc(id){
+  ['scConnect','scNoId','scError','scEnded'].forEach(s=>{
+    document.getElementById(s).classList.toggle('hidden',s!==id);
+  });
+}
+function setStatus(txt,mode){
+  document.getElementById('sTxt').textContent=txt;
+  document.getElementById('sBadge').className='status-badge'+(mode?' '+mode:'');
+}
+
+/* Connect */
+function connect(toId){
+  if(!toId){showSc('scNoId');setStatus('KOD GEREKLİ');return;}
+  showSc('scConnect');setStatus('BAĞLANIYOR','connecting');
+  const myId=String(Math.floor(100000+Math.random()*900000));
+  peer=new Peer(myId);
+  peer.on('open',()=>{
+    const conn=peer.connect(toId,{reliable:true});
+    conn.on('error',e=>showErr('Bağlantı kurulamadı: '+e.message));
+    peer.on('call',call=>{
+      call.answer();
+      call.on('stream',rs=>{
+        const vid=document.getElementById('vid');
+        vid.srcObject=rs; vid.play().catch(()=>{});
+        vid.classList.add('show');
+        document.getElementById('liveChip').classList.add('show');
+        document.getElementById('scConnect').classList.add('hidden');
+        document.getElementById('videoWrap').classList.add('streaming');
+        isStreaming=true;
+        setStatus('CANLI','live');
+        act();
+      });
+      call.on('close',()=>ended());
+      call.on('error',e=>showErr('Stream hatası: '+e.message));
+    });
+    setTimeout(()=>{if(!isStreaming)showErr('Yayıncı yanıt vermedi (20sn). ID doğru ve yayın aktif mi?');},20000);
+  });
+  peer.on('error',e=>{
+    const m={'peer-unavailable':'Yayıncı bulunamadı. ID yanlış ya da yayın başlatılmadı.','network':'Ağ hatası. İnternet bağlantını kontrol et.'};
+    showErr(m[e.type]||'Bağlantı hatası: '+e.type);
+  });
+  peer.on('disconnected',()=>{if(isStreaming)ended();});
+}
+function showErr(msg){document.getElementById('errMsg').textContent=msg||'Bilinmeyen hata.';showSc('scError');setStatus('HATA');}
+function ended(){
+  isStreaming=false;
+  const vid=document.getElementById('vid');vid.srcObject=null;vid.classList.remove('show');
+  document.getElementById('liveChip').classList.remove('show');
+  document.getElementById('videoWrap').classList.remove('show-ctrl','streaming');
+  document.getElementById('topBar').classList.remove('hide');
+  showSc('scEnded');setStatus('SONA ERDİ');
+}
+function joinManual(){
+  const v=document.getElementById('manualId').value.trim();
+  if(!v||v.length<6)return;
+  if(peer){peer.destroy();peer=null;}
+  connect(v);
+}
+
+if(hostId){connect(hostId);}else{showSc('scNoId');setStatus('KOD GEREKLİ');}
+</script>
+</body>
+</html>
